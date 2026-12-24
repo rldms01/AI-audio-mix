@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI Mix</title>
+<style>
+:root{--bg:#15181c;--panel:#1e2329;--line:#323941;--text:#eef1f4;--dim:#a3adb8;--go:#3ecf8e;--warn:#ffb84d;--bad:#ff7a6b;--accent:#6cb2ff}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:16px/1.45 system-ui,"Segoe UI",sans-serif}
+main{max-width:1080px;margin:0 auto;padding:20px 16px 60px}
+header{display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin-bottom:16px}
+h1{font-size:22px;margin:0;flex:1 1 200px}
+h1 small{display:block;font-size:14px;font-weight:400;color:var(--dim)}
+h2{font-size:16px;margin:28px 0 8px}
+button,select,input[type=text]{font:inherit;color:inherit;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:9px 14px;min-height:44px}
+button{cursor:pointer}button:hover{border-color:var(--dim)}button:disabled{opacity:.45;cursor:default}
+:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+.primary{background:var(--go);border-color:var(--go);color:#08150f;font-weight:650;min-width:170px}
+.box{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px 16px;margin-bottom:12px}
+.alert{border-color:var(--warn)}.alert strong{color:var(--warn)}
+.now{display:flex;flex-wrap:wrap;gap:8px 28px;align-items:center}
+.now b{font-weight:600}.dim{color:var(--dim)}
+.ch{display:grid;grid-template-columns:minmax(130px,1.1fr) 200px 110px minmax(200px,2fr) auto;gap:6px 14px;align-items:center;padding:10px 0;border-top:1px solid var(--line)}
+.ch .nm{font-weight:600;overflow-wrap:anywhere}.ch .nm small{color:var(--dim);font-weight:400;margin-right:6px}
+.ch select{width:100%;padding:6px 8px}
+.meter{height:10px;background:#0c0e10;border-radius:5px;overflow:hidden}.meter i{display:block;height:100%;background:var(--go);width:0}
+.ch.idle .meter i{background:#58626d}
+.what{font-size:14px;color:var(--dim)}.what .tip{color:var(--warn);display:block}
+label.lock{display:flex;gap:6px;align-items:center;font-size:14px;min-height:44px}.ch label.lock{white-space:nowrap}
+input[type=checkbox]{width:18px;height:18px;accent-color:var(--accent)}
+ul{margin:0;padding:0;list-style:none;font-size:14px;color:var(--dim)}li{padding:3px 0}li time{margin-right:10px;font-variant-numeric:tabular-nums}
+[hidden]{display:none!important}
+@media(max-width:820px){.ch{grid-template-columns:1fr 1fr}.ch .what{grid-column:1/-1}}
+</style>
+</head>
+<body>
+<main>
+<header>
+  <h1>AI Mix<small id="conn" role="status">Connecting…</small></h1>
+  <button id="undo" disabled>Undo everything</button>
+  <button id="go" class="primary" disabled>Start auto mix</button>
+</header>
+<div id="msg" class="box alert" role="alert" hidden></div>
+<div id="ask" class="box alert" hidden><strong>Check this first</strong><div id="askText"></div>
+  <p><button id="askYes">I have checked, go ahead</button> <button id="askNo">Cancel</button></p></div>
+<form id="find" class="box" hidden><label for="ip">Mixer address (X AIR shows it when you connect; leave empty to search)</label>
+  <p style="display:flex;gap:8px;margin:8px 0 0"><input type="text" id="ip" placeholder="192.168.1.1" inputmode="decimal"><button>Connect</button></p></form>
+<div id="live" hidden>
+  <div class="box now"><span id="scene"></span><span class="dim" id="out"></span><span class="dim" id="pick"></span></div>
+  <label class="lock"><input type="checkbox" id="shape"> Also clean up each channel (EQ, compressor). These are shared with the room speakers; untick to only mix the stream.</label>
+  <h2>Channels</h2><div id="chs"></div>
+  <h2>What the AI has done</h2><ul id="log"></ul>
+</div>
+</main>
+<script>
+const $=id=>document.getElementById(id);let roles=[],busy=false,rows={};
+async function post(path,body={}){const r=await fetch(path,{method:"POST",headers:{"Content-Type":"application/json","X-AIMix":"1"},body:JSON.stringify(body)});return r.json()}
+let sticky="";
+function show(t){sticky=t||""}
+async function act(btn,label,fn){const old=btn.textContent;busy=true;btn.disabled=true;btn.textContent=label;
+  try{const r=await fn();show(r.error);return r}catch(e){show("AI Mix is not responding. Is its window still open?")}finally{busy=false;btn.disabled=false;btn.textContent=old;poll()}}
+async function start(force){const r=await act($("go"),"Setting up…",()=>post("/api/start",{force}));
+  if(r&&r.confirm){$("askText").replaceChildren(...r.confirm.map(t=>{const p=document.createElement("p");p.textContent=t;return p}));$("ask").hidden=false;$("askNo").focus()}}
+$("go").onclick=()=>$("go").dataset.on?act($("go"),"Pausing…",()=>post("/api/pause")):start(false);
+$("askYes").onclick=()=>{$("ask").hidden=true;start(true)};$("askNo").onclick=()=>$("ask").hidden=true;
+$("undo").onclick=()=>{if(confirm("Put the mixer back to exactly how it was before the AI started?"))act($("undo"),"Restoring…",()=>post("/api/undo"))};
+$("shape").onchange=e=>post("/api/options",{shape_channels:e.target.checked});
+$("find").onsubmit=async e=>{e.preventDefault();show((await post("/api/connect",{ip:$("ip").value})).error)};
+function row(c){const d=document.createElement("div");d.className="ch";
+  d.innerHTML='<div class="nm"><small></small><span></span></div><select></select><div class="meter"><i></i></div><div class="what"></div><label class="lock"><input type="checkbox"> Hands off</label>';
+  const s=d.querySelector("select");s.setAttribute("aria-label","What channel "+c.n+" is");roles.forEach(([k,l])=>s.add(new Option(l,k)));
+  s.onchange=()=>post("/api/channel",{n:c.n,role:s.value});
+  d.querySelector("input").onchange=e=>post("/api/channel",{n:c.n,hands_off:e.target.checked});return d}
+function paint(c,running){const d=rows[c.n],q=x=>d.querySelector(x);d.classList.toggle("idle",!c.active);
+  q(".nm small").textContent=c.pair?c.n+"/"+(c.n+1):c.n;q(".nm span").textContent=c.name;
+  if(document.activeElement!==q("select"))q("select").value=c.role;q("input").checked=c.hands_off;
+  q(".meter i").style.width=Math.max(0,Math.min(100,(c.level+60)/60*100))+"%";
+  let t=[];if(c.muted)t.push("Muted");else if(c.role==="off")t.push("Kept out of the stream");
+  else if(running){if(c.hands_off)t.push("Sound left alone");else{t.push(...c.eq);if(c.gr>=.5)t.push("compressing about "+Math.round(c.gr)+" dB");
+    if(!c.eq.length&&c.progress<1)t.push(c.level==null||!c.heard?"waiting to hear it":"still learning its tone")}
+    if(c.held.length)t.push("you changed its "+c.held.map(h=>({send:"level",dyn:"compressor",preamp:"low cut",verb:"reverb",eq:"EQ"}[h]||h)).join(", ")+", so the AI leaves that alone")}
+  const w=q(".what"),tip=c.advice;const key=t.join(" · ")+"|"+tip;if(w.dataset.k!==key){w.dataset.k=key;w.textContent=t.join(" · ");if(tip){const b=document.createElement("span");b.className="tip";b.textContent=tip;w.prepend(b)}}}
+async function poll(){let s;try{s=await(await fetch("/api/status")).json()}catch(e){$("conn").textContent="AI Mix is not running";$("go").disabled=true;return}
+  const m=sticky||s.message;$("msg").hidden=!m||!!s.searching&&!sticky;$("msg").textContent=m;
+  $("find").hidden=!s.searching;$("live").hidden=!!s.searching;
+  if(s.searching){$("conn").textContent=s.message;$("go").disabled=true;return}
+  $("conn").textContent=s.online?"Connected to "+s.mixer+" ("+s.model+")":"Lost contact with the mixer. The mix stays as it is; reconnecting…";
+  if(!busy){$("go").disabled=!s.online;$("go").textContent=s.running?"Pause":"Start auto mix";$("go").dataset.on=s.running?"1":"";$("go").classList.toggle("primary",!s.running);$("undo").disabled=!s.can_undo}
+  $("scene").innerHTML="<b></b>";$("scene").firstChild.textContent=!s.running?"Not mixing":s.speaking&&!s.singing?"Speaking: music tucked under the voice":s.singing?"Singing":s.playing?"Music":"Waiting for sound";
+  $("out").textContent=s.out==null?"":"Stream level "+s.out+" dB";
+  $("pick").textContent="Stream mix is on Bus "+s.bus.join("/")+(s.usb?" and USB "+s.usb.join("/"):"");
+  if(document.activeElement!==$("shape"))$("shape").checked=s.shape_channels;
+  const ids=s.strips.map(c=>c.n).join();if($("chs").dataset.ids!==ids){$("chs").dataset.ids=ids;rows={};$("chs").replaceChildren(...s.strips.map(c=>rows[c.n]=row(c)))}
+  s.strips.forEach(c=>paint(c,s.running));
+  const l=JSON.stringify(s.log);if($("log").dataset.k!==l){$("log").dataset.k=l;$("log").replaceChildren(...s.log.map(([t,x])=>{const li=document.createElement("li"),tm=document.createElement("time");tm.textContent=t;li.append(tm,x);return li}))}}
+(async()=>{try{roles=await(await fetch("/api/roles")).json()}catch(e){}await poll();setInterval(()=>{if(!busy)poll()},300)})();
+</script>
+</body>
+</html>
